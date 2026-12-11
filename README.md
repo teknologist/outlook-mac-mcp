@@ -7,6 +7,10 @@ MCP server for Microsoft Outlook, built for **personal Microsoft accounts**
 Exchange Online — and are therefore not supported by the official
 "Claude for Outlook" add-in nor by the Microsoft 365 connector.
 
+A work or school account in one organization can opt in with `OUTLOOK_MCP_TENANT_ID`
+(see [Optional: work or school account](#optional-work-or-school-account)); that path is
+not live-validated yet.
+
 Backend: **Microsoft Graph API** with delegated, user-consented, least-privilege scopes.
 Python, transport `stdio`, no telemetry.
 
@@ -36,15 +40,16 @@ automation is unavailable. This was the deciding factor.
 
 | Item | Requirement |
 |---|---|
-| Account type | Personal Microsoft account (Hotmail / Outlook.com / Live) or work/school |
+| Account type | Personal Microsoft account (Hotmail / Outlook.com / Live) by default; work or school account in one organization with `OUTLOOK_MCP_TENANT_ID` |
 | App registration | One-time registration in Microsoft Entra ID (free; a personal account needs its own tenant, created via the Azure Portal) |
-| Supported account types | **"Accounts in any organizational directory and personal Microsoft accounts"** |
+| Supported account types | Personal account: **"Accounts in any organizational directory and personal Microsoft accounts"**. Work or school account: **"Accounts in this organizational directory only"** |
+| Allow public client flows | **Yes** (Authentication → Advanced settings); the device-code flow needs it |
 | Authentication | Device-code flow (MSAL, public client, **no client secret**) |
-| Authority | `https://login.microsoftonline.com/consumers` |
+| Authority | `https://login.microsoftonline.com/consumers`; `https://login.microsoftonline.com/<tenant-id>` when `OUTLOOK_MCP_TENANT_ID` is set |
 | Scopes requested by default | `Mail.Read`, `Calendars.Read`, `Contacts.Read`, `offline_access`, `User.Read` |
 | Scope added by `OUTLOOK_MCP_ENABLE_CALENDAR_WRITE=true` | `Calendars.ReadWrite` (see [Optional: calendar write](#optional-calendar-write)) |
 | Scope added by `OUTLOOK_MCP_ENABLE_MAIL_DRAFT=true` | `Mail.ReadWrite` (see [Optional: email drafts](#optional-email-drafts)) |
-| Admin consent | Not required — every scope above is user-consentable |
+| Admin consent | Not required for a personal account — every scope above is user-consentable. An organization may require it (see [Optional: work or school account](#optional-work-or-school-account)) |
 
 `offline_access`, `openid` and `profile` are reserved scopes: MSAL appends them
 to every request on its own and raises if they are passed explicitly. They are
@@ -420,6 +425,50 @@ override it, add `OUTLOOK_MCP_TIMEZONE` with an IANA name (for example
 at startup: an unknown one stops both the server and `sign-in` with a
 `ConfigurationError`. The resolved zone is logged at startup.
 
+### Optional: work or school account
+
+By default the server signs in through `/consumers`, which accepts personal accounts
+only. A work or school (Microsoft 365) account is refused there with `AADSTS700016`.
+To sign in to one organization instead, register the app **in that organization's
+directory** with "Accounts in this organizational directory only", then set
+`OUTLOOK_MCP_TENANT_ID` to its **Directory (tenant) ID** (shown on the registration's
+Overview page), both for `sign-in` and in the `env` block:
+
+```sh
+export OUTLOOK_MCP_CLIENT_ID=<your client id>
+export OUTLOOK_MCP_TENANT_ID=<your directory (tenant) id>
+uv run outlook-mac-mcp sign-in
+```
+
+Only a directory ID is accepted, not a domain name; anything else stops the server and
+`sign-in` with a `ConfigurationError`. The server then signs in against
+`https://login.microsoftonline.com/<tenant-id>` and nothing wider: not `/organizations`
+nor `/common`, which would accept any organization's accounts.
+
+The scopes are the same as for a personal account, but the organization decides
+whether you may grant them:
+
+- **Admin consent.** Many organizations stop users from consenting to mail and
+  calendar scopes. The sign-in then shows "Need admin approval"; an administrator
+  grants it under the registration's **API permissions → Grant admin consent**.
+- **Device-code flow.** A Conditional Access policy can block it ("Authentication
+  flows" condition). The sign-in then fails before the code is accepted; only an
+  administrator can exclude the account.
+- **Company policy.** Work mail read by this server goes to whatever MCP client
+  runs it. Check that your organization allows that.
+
+The Keychain holds one token cache for the server, and the server uses the first
+account in it. If this Mac already signed in with a personal account, remove the cache
+before signing in to the organization (and the reverse), so the old account cannot be
+the one picked:
+
+```sh
+security delete-generic-password -s outlook-mac-mcp -a msal-token-cache
+```
+
+The tools have been validated against a personal mailbox only (see
+[Validated environments](#validated-environments)).
+
 ### Optional: calendar write
 
 Off by default. Setting `OUTLOOK_MCP_ENABLE_CALENDAR_WRITE=true` in the `env` block
@@ -591,7 +640,9 @@ detail before previewing when any of it came from email or web content.
 | Symptom | Cause |
 |---|---|
 | Tool fails with "no usable cached credential" | Step 3 was not completed, or the token was revoked. Run `sign-in` again. |
-| Server fails to start with `ConfigurationError` | `OUTLOOK_MCP_CLIENT_ID` is missing from the `env` block, or `OUTLOOK_MCP_TIMEZONE` is not an IANA time zone name. |
+| Server fails to start with `ConfigurationError` | `OUTLOOK_MCP_CLIENT_ID` is missing from the `env` block, `OUTLOOK_MCP_TIMEZONE` is not an IANA time zone name, or `OUTLOOK_MCP_TENANT_ID` is not a directory (tenant) ID. |
+| `sign-in` fails with `AADSTS700016` and directory `9188040d-6c67-4c5b-b112-36a304b66dad` | That directory is Microsoft's tenant for personal accounts, behind `/consumers`. Either the registration does not accept personal accounts, or `OUTLOOK_MCP_CLIENT_ID` is not the **Application (client) ID**. For a work or school account, set `OUTLOOK_MCP_TENANT_ID` (see [Optional: work or school account](#optional-work-or-school-account)). |
+| `sign-in` shows "Need admin approval" | The organization does not let users consent to these scopes; an administrator must grant admin consent. |
 | Server does not appear in Claude Desktop | `uv` is not on the launcher's `PATH`; use an absolute path for `command`. |
 | A flagged tool is missing although the flag is in `claude_desktop_config.json` | The file was edited while Claude Desktop was running and the app kept its old copy. Quit it fully (Cmd+Q), make sure no `outlook-mac-mcp` process is left, edit the file, then reopen. Check the running server with `ps eww -o command= -p <pid>`. |
 

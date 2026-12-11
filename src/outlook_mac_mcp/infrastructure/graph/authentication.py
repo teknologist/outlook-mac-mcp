@@ -11,7 +11,8 @@ from outlook_mac_mcp.infrastructure.graph.errors import (
 from outlook_mac_mcp.infrastructure.graph.token_cache import KeyringTokenCache, TokenCache
 from outlook_mac_mcp.infrastructure.settings import Settings
 
-CONSUMERS_AUTHORITY = "https://login.microsoftonline.com/consumers"
+MICROSOFT_LOGIN_HOST = "https://login.microsoftonline.com"
+CONSUMERS_AUTHORITY = f"{MICROSOFT_LOGIN_HOST}/consumers"
 
 # The reserved scopes (offline_access, openid, profile) are absent on purpose: MSAL
 # appends them itself and rejects them when requested explicitly. The Entra
@@ -52,7 +53,8 @@ class MsalApplication(Protocol):
 
 
 class DeviceCodeAuthenticator:
-    """Issues Graph access tokens for a personal Microsoft account.
+    """Issues Graph access tokens for one Microsoft account: personal by default, or a
+    work or school account in the one organization named by the settings.
 
     Why sign-in is never attempted on demand: the device-code flow blocks for minutes
     waiting for a browser, and an MCP stdio server has nowhere to show the code, since
@@ -75,7 +77,7 @@ class DeviceCodeAuthenticator:
         token_cache = KeyringTokenCache()
         application = PublicClientApplication(
             settings.client_id,
-            authority=CONSUMERS_AUTHORITY,
+            authority=authority_for(settings),
             token_cache=token_cache.msal_cache,
         )
         return cls(application, token_cache, required_scopes(settings))
@@ -102,6 +104,19 @@ class DeviceCodeAuthenticator:
         if not accounts:
             return None
         return accounts[0]
+
+
+def authority_for(settings: Settings) -> str:
+    """`/consumers` unless a tenant is configured, then that tenant and nothing wider.
+
+    Why not `/organizations` or `/common`: they accept any organization's users, which
+    needs a multi-tenant registration and lets a token come from a directory the owner
+    never meant to use. A tenant-specific authority works with a single-tenant
+    registration and can only ever sign in an account of that one organization.
+    """
+    if settings.tenant_id is None:
+        return CONSUMERS_AUTHORITY
+    return f"{MICROSOFT_LOGIN_HOST}/{settings.tenant_id}"
 
 
 def required_scopes(settings: Settings) -> tuple[str, ...]:

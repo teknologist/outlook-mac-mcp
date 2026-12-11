@@ -15,7 +15,10 @@ therefore unsupported by the official add-in and the Microsoft 365 connector.
 - Reference environment: macOS with New Outlook. AppleScript automation is unavailable
   there; that path is discarded and must not be reintroduced.
 - An Entra app registration is required. The client ID is read from the environment
-  variable `OUTLOOK_MCP_CLIENT_ID`; never hardcode it. Authority: `/consumers`.
+  variable `OUTLOOK_MCP_CLIENT_ID`; never hardcode it. Authority: `/consumers` by
+  default. When `OUTLOOK_MCP_TENANT_ID` is set (a directory GUID, never a domain), the
+  authority is that one tenant, for a work or school account in a single organization;
+  never `/organizations` or `/common`. No tenant ID is ever committed.
 
 ## Stack
 - Python 3.12+, official MCP SDK (`mcp`), stdio transport.

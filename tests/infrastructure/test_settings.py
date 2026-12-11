@@ -1,3 +1,4 @@
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pytest
@@ -10,12 +11,14 @@ from outlook_mac_mcp.infrastructure.settings import (
     CLIENT_ID_ENV_VAR,
     MAIL_DRAFT_DELETE_ENV_VAR,
     MAIL_DRAFT_ENV_VAR,
+    TENANT_ID_ENV_VAR,
     TIMEZONE_ENV_VAR,
     load_settings,
     read_calendar_delete_flag,
     read_calendar_write_flag,
     read_mail_draft_delete_flag,
     read_mail_draft_flag,
+    read_tenant_id,
     resolve_timezone,
 )
 
@@ -231,3 +234,43 @@ def test_the_draft_flag_does_not_turn_on_draft_delete() -> None:
     loaded = load_settings({CLIENT_ID_ENV_VAR: "a-client-id", MAIL_DRAFT_ENV_VAR: "true"})
 
     assert loaded.mail_draft_delete_enabled is False
+
+
+A_TENANT_ID = "11111111-2222-3333-4444-555555555555"
+
+
+@pytest.mark.parametrize("value", ["", "  "])
+def test_no_tenant_means_a_personal_account(value: str) -> None:
+    assert read_tenant_id({}) is None
+    assert read_tenant_id({TENANT_ID_ENV_VAR: value}) is None
+
+
+def test_reads_a_tenant_id() -> None:
+    assert read_tenant_id({TENANT_ID_ENV_VAR: f" {A_TENANT_ID} "}) == UUID(A_TENANT_ID)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "example.onmicrosoft.com",
+        "organizations",
+        "common/../consumers",
+        "11111111-2222-3333-4444-55555555555g",
+    ],
+)
+def test_rejects_a_tenant_that_is_not_a_directory_id(value: str) -> None:
+    """Anything else would become a path segment of the sign-in URL as typed."""
+    with pytest.raises(ConfigurationError, match=TENANT_ID_ENV_VAR):
+        read_tenant_id({TENANT_ID_ENV_VAR: value})
+
+
+def test_loads_the_tenant_id_with_the_rest() -> None:
+    loaded = load_settings(
+        {
+            CLIENT_ID_ENV_VAR: "a-client-id",
+            TIMEZONE_ENV_VAR: "Europe/Lisbon",
+            TENANT_ID_ENV_VAR: A_TENANT_ID,
+        }
+    )
+
+    assert loaded.tenant_id == UUID(A_TENANT_ID)

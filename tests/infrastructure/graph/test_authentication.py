@@ -3,23 +3,32 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from outlook_mac_mcp.infrastructure.graph.authentication import (
     CALENDAR_WRITE_SCOPE,
+    CONSUMERS_AUTHORITY,
     MAIL_DRAFT_SCOPE,
     READ_SCOPES,
     DeviceCodeAuthenticator,
     DeviceCodePrompt,
+    authority_for,
     required_scopes,
 )
 from outlook_mac_mcp.infrastructure.graph.errors import (
     AuthenticationError,
     NotAuthenticatedError,
 )
-from outlook_mac_mcp.infrastructure.settings import Settings, load_settings
+from outlook_mac_mcp.infrastructure.settings import (
+    CLIENT_ID_ENV_VAR,
+    TENANT_ID_ENV_VAR,
+    TIMEZONE_ENV_VAR,
+    Settings,
+    load_settings,
+)
 
 AN_ACCOUNT = {"username": "someone@example.com"}
 RESERVED_SCOPES = ("offline_access", "openid", "profile")
@@ -245,3 +254,39 @@ def test_adds_both_write_scopes_when_both_flags_are_on() -> None:
 @pytest.mark.parametrize("reserved_scope", RESERVED_SCOPES)
 def test_never_requests_reserved_scopes_with_the_draft_flag_on(reserved_scope: str) -> None:
     assert reserved_scope not in required_scopes(settings_with_mail_draft(mail_draft=True))
+
+
+A_TENANT_ID = "11111111-2222-3333-4444-555555555555"
+
+
+def settings_with_tenant(tenant_id: str | None) -> Settings:
+    return Settings(
+        client_id="a-client-id",
+        timezone=ZoneInfo("UTC"),
+        calendar_write_enabled=False,
+        calendar_delete_enabled=False,
+        tenant_id=None if tenant_id is None else UUID(tenant_id),
+    )
+
+
+def test_signs_in_personal_accounts_when_no_tenant_is_configured() -> None:
+    assert authority_for(settings_with_tenant(None)) == CONSUMERS_AUTHORITY
+
+
+def test_signs_in_only_the_configured_organization_when_a_tenant_is_set() -> None:
+    authority = authority_for(settings_with_tenant(A_TENANT_ID))
+
+    assert authority == f"https://login.microsoftonline.com/{A_TENANT_ID}"
+
+
+def test_puts_only_the_canonical_tenant_id_in_the_sign_in_url() -> None:
+    """The setting accepts other UUID spellings; the URL must never carry them as typed."""
+    loaded = load_settings(
+        {
+            CLIENT_ID_ENV_VAR: "a-client-id",
+            TIMEZONE_ENV_VAR: "UTC",
+            TENANT_ID_ENV_VAR: "{" + A_TENANT_ID.upper() + "}",
+        }
+    )
+
+    assert authority_for(loaded) == f"https://login.microsoftonline.com/{A_TENANT_ID}"

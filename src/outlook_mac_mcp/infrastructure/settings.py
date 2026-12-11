@@ -6,6 +6,7 @@ cheap command too, before a browser or the Keychain is involved.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from tzlocal import get_localzone_name
@@ -13,6 +14,7 @@ from tzlocal import get_localzone_name
 from outlook_mac_mcp.infrastructure.errors import ConfigurationError
 
 CLIENT_ID_ENV_VAR = "OUTLOOK_MCP_CLIENT_ID"
+TENANT_ID_ENV_VAR = "OUTLOOK_MCP_TENANT_ID"
 TIMEZONE_ENV_VAR = "OUTLOOK_MCP_TIMEZONE"
 CALENDAR_WRITE_ENV_VAR = "OUTLOOK_MCP_ENABLE_CALENDAR_WRITE"
 CALENDAR_DELETE_ENV_VAR = "OUTLOOK_MCP_ENABLE_CALENDAR_DELETE"
@@ -33,6 +35,7 @@ class Settings:
     calendar_delete_enabled: bool
     mail_draft_enabled: bool = False
     mail_draft_delete_enabled: bool = False
+    tenant_id: UUID | None = None
 
 
 def load_settings(environment: Mapping[str, str]) -> Settings:
@@ -43,7 +46,26 @@ def load_settings(environment: Mapping[str, str]) -> Settings:
         calendar_delete_enabled=read_calendar_delete_flag(environment),
         mail_draft_enabled=read_mail_draft_flag(environment),
         mail_draft_delete_enabled=read_mail_draft_delete_flag(environment),
+        tenant_id=read_tenant_id(environment),
     )
+
+
+def read_tenant_id(environment: Mapping[str, str]) -> UUID | None:
+    """Absent means a personal account; set, it pins sign-in to one organization.
+
+    Only a directory (tenant) ID is accepted, not a domain name: the value becomes a
+    path segment of the sign-in URL, and parsing it as a UUID means nothing but a
+    canonical GUID can ever reach that URL.
+    """
+    value = environment.get(TENANT_ID_ENV_VAR, "").strip()
+    if not value:
+        return None
+    try:
+        return UUID(value)
+    except ValueError as error:
+        raise ConfigurationError(
+            f"{TENANT_ID_ENV_VAR} must be a directory (tenant) ID, not {value!r}"
+        ) from error
 
 
 def read_calendar_write_flag(environment: Mapping[str, str]) -> bool:
